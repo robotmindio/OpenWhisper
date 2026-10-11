@@ -1958,12 +1958,13 @@ class ClipboardManager {
         LINUX_VSCODE_CLASSES.has(signal.trim().toLowerCase())
       );
       const isKonsole = windowSignals.some((signal) => signal.includes("konsole"));
+      const isWarp = windowSignals.some((signal) => signal.includes("warp"));
       const isTerminalTarget =
         !forceCtrlV && windowSignals.some((signal) => this.isLinuxTerminalWindowClass(signal));
 
       // Shift+Insert avoids TUI agents' image-paste shortcut and Konsole's Ctrl+Shift+V
-      // focus quirk. It also covers unclassified Wayland targets; COSMIC reports app
-      // identity but no PID, so there only a known terminal leaves Shift+Insert.
+      // focus quirk. Prefer it for unclassified targets and X11 terminals that support it.
+      // COSMIC reports app identity but no PID, so it also uses Shift+Insert for non-terminals.
       // An image paste (forceCtrlV) always sends Ctrl+V: Shift+Insert reads the
       // text-only PRIMARY selection.
       const useShiftInsert =
@@ -1972,12 +1973,14 @@ class ClipboardManager {
           isKonsole ||
           isElectron ||
           isVSCode ||
-          (isWayland && (windowSignals.length === 0 || (isCosmic && !isTerminalTarget))));
-      return { windowComm, windowSignals, isKonsole, isTerminalTarget, useShiftInsert };
+          windowSignals.length === 0 ||
+          (!isWayland && isTerminalTarget && !isWarp) ||
+          (isWayland && isCosmic && !isTerminalTarget));
+      return { windowComm, windowSignals, isKonsole, isWarp, isTerminalTarget, useShiftInsert };
     };
     const pasteTarget = classifyPasteTarget(detectedWindowClass, detectedWindowPid);
-    const { windowComm, windowSignals, isKonsole, isTerminalTarget, useShiftInsert } = pasteTarget;
-    const signalsMatch = (needle) => windowSignals.some((signal) => signal.includes(needle));
+    const { windowComm, windowSignals, isKonsole, isWarp, isTerminalTarget, useShiftInsert } =
+      pasteTarget;
     const hyprlandShortcut = useShiftInsert
       ? { modifiers: "SHIFT", key: "Insert" }
       : isTerminalTarget
@@ -2114,7 +2117,7 @@ class ClipboardManager {
           }
           const args = forceCtrlV
             ? ["--uinput"]
-            : ["--uinput", isCosmic && signalsMatch("warp") ? "--terminal" : "--shift-insert"];
+            : ["--uinput", isCosmic && isWarp ? "--terminal" : "--shift-insert"];
           try {
             await spawnFastPaste(args, "uinput");
           } catch (error) {
@@ -2147,7 +2150,7 @@ class ClipboardManager {
               // non-Latin layout there is no XK_v, so Ctrl+V arrives as Ctrl alone
               // while the helper still exits 0 (#2055). Insert is in every layout,
               // but Warp binds paste to Ctrl+Shift+V only.
-              shiftInsert: !forceCtrlV && (useShiftInsert || (isKde && !signalsMatch("warp"))),
+              shiftInsert: !forceCtrlV && (useShiftInsert || (isKde && !isWarp)),
               terminal: !forceCtrlV && isTerminalTarget,
             });
             this.safeLog("✅ Paste successful using linux-fast-paste --portal (RemoteDesktop)");

@@ -2184,7 +2184,7 @@ for (const [app, windowClass, comm, electron, expected] of [
     "kitty",
     "kitty",
     false,
-    { command: "/tmp/linux-fast-paste", args: ["--window", "42", "--terminal"] },
+    { command: "/tmp/linux-fast-paste", args: ["--window", "42", "--shift-insert"] },
   ],
   [
     "Cursor",
@@ -2241,6 +2241,44 @@ const MODIFIER_WAIT_CALL = {
   command: "/tmp/linux-fast-paste",
   args: ["--capabilities", "--await-modifier-release", "1500"],
 };
+
+for (const [windowClass, shortcut, nativeFlags, options] of [
+  ["", "shift+Insert", ["--shift-insert"]],
+  ["gnome-terminal", "shift+Insert", ["--shift-insert"]],
+  ["org.gnome.Ptyxis", "shift+Insert", ["--shift-insert"]],
+  ["firefox", "ctrl+v", []],
+  ["warp", "ctrl+shift+v", ["--terminal"]],
+  ["gnome-terminal", "ctrl+v", [], { forceCtrlV: true }],
+]) {
+  for (const native of [true, false]) {
+    const target = windowClass || "unidentified target";
+    const format = options?.forceCtrlV ? "image" : "text";
+    test(`X11 ${target} uses ${shortcut} for ${format} via ${native ? "native helper" : "xdotool"}`, async () => {
+      const calls = [];
+      const TestClipboardManager = loadClipboardManager({
+        spawn: createSuccessfulSpawn(calls),
+        spawnSync: (_command, args) => ({
+          status: args[0] === "getwindowpid" ? 1 : 0,
+          stdout: Buffer.from(args[0] === "getactivewindow" ? "123" : windowClass),
+        }),
+      });
+      const manager = new TestClipboardManager();
+      manager.commandExists = (command) => command === "xdotool";
+      manager.resolveLinuxFastPasteBinary = () => (native ? "/tmp/linux-fast-paste" : null);
+
+      await withX11Environment(() => manager.pasteLinux(null, options));
+
+      assert.deepEqual(calls, [
+        {
+          command: native ? "/tmp/linux-fast-paste" : "xdotool",
+          args: native
+            ? ["--window", "123", ...nativeFlags]
+            : ["windowactivate", "--sync", "123", "key", shortcut],
+        },
+      ]);
+    });
+  }
+}
 
 // A chord injected into still-held modifiers reaches the target as a different
 // shortcut (#2113), so every paste tool — not only the fast-paste binary — waits.
