@@ -510,6 +510,36 @@ function createStreamingLeakManager(AudioManager) {
   return { manager, completions };
 }
 
+test("an empty stream reports the fallback's quota error instead of no audio", async (t) => {
+  const { AudioManager } = await loadCancelGuardManagerClass(t);
+  const { manager, completions } = createStreamingLeakManager(AudioManager);
+  const { providerHttpError } = await import("../../src/helpers/providerHttpErrors.js");
+  const failure = providerHttpError({
+    provider: "openai",
+    status: 429,
+    body: { error: { type: "insufficient_quota", code: "credit_balance_exhausted" } },
+    surface: "transcription",
+  });
+  const errors = [];
+  const saved = [];
+  manager.processWithOpenWhisprCloud = t.mock.fn(async () => {
+    throw failure;
+  });
+  manager.onError = (error) => errors.push(error);
+  manager.saveFailedTranscription = (message, code) => saved.push({ message, code });
+
+  await manager.stopStreamingRecording();
+
+  assert.equal(manager.processWithOpenWhisprCloud.mock.callCount(), 1);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].code, "PROVIDER_QUOTA_EXHAUSTED");
+  assert.equal(errors[0].messageKey, failure.messageKey);
+  assert.equal(errors[0].settingsTarget, "speechToText");
+  assert.deepEqual(completions, []);
+  assert.deepEqual(saved, [{ message: failure.message, code: failure.code }]);
+  assert.equal(manager.isProcessing, false);
+});
+
 test("a cancelled batch pipeline cannot clear newer streaming finalization", async (t) => {
   const { AudioManager } = await loadCancelGuardManagerClass(t);
   const { manager } = createStreamingLeakManager(AudioManager);
