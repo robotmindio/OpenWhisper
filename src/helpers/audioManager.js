@@ -8558,15 +8558,10 @@ class AudioManager {
     if (failoverSilent) {
       logger.info("Speech gate skipped the failed-over upload", { failoverReason }, "streaming");
     }
-    // A failed-over recording has no other transcript, so a failure to
-    // transcribe it ends as a batch recording's would. A stream that produced
-    // no text still ends quietly on a real failure, but keeps a recording that
-    // reads as silence for a retry, as batch does.
+    // Report fallback errors as batch does and keep recoverable audio for retry.
+    // Silence still uses the empty outcome from transcriptionFailureOutcome.
     const failBatchFallback = (error) => {
       const outcome = transcriptionFailureOutcome(error);
-      // A transcript the fallback produced before a later step failed is
-      // reported and kept like the batch pipeline's.
-      if (!failoverReason && outcome.report && !error.transcript) return;
       const transcript = error.transcript || droppedStreamText;
       failureReport = limitRefusalReport(
         outcome.report && transcript ? { ...outcome.report, transcript } : outcome.report,
